@@ -26,11 +26,6 @@ env/
 .coverage
 htmlcov/
 
-# Reports (generated output, not source)
-report.html
-report_hybrid.html
-*.pdf
-
 # OS
 .DS_Store
 Thumbs.db
@@ -43,3 +38,5 @@ Thumbs.db
 
 # Logs
 *.log
+
+*.pdf
