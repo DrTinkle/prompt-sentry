@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PromptSentry</title>
+<style>
+  :root {
+    --bg: #080c08; --surface: #0d140d; --surface2: #111a11;
+    --border: #1a2e1a; --text: #b8ffb8; --muted: #4a7a4a;
+    --accent: #00ff41; --accent-dim: rgba(0,255,65,0.08);
+    --green: #00ff41; --yellow: #ffd700; --red: #ff4444;
+    --magenta: #ff55ff; --blue: #44aaff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace; font-size: 13px; min-height: 100vh; }
+
+  /* Scanline overlay */
+  body::before { content: ''; position: fixed; inset: 0; background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px); pointer-events: none; z-index: 9999; }
+
+  /* Layout */
+  .app { display: flex; flex-direction: column; min-height: 100vh; }
+  header { border-bottom: 1px solid var(--border); padding: 0 32px; height: 52px; display: flex; align-items: center; gap: 16px; background: var(--surface); }
+  header h1 { font-size: 16px; font-weight: 700; color: var(--accent); letter-spacing: 0.1em; text-shadow: 0 0 12px rgba(0,255,65,0.5); }
+  header .tagline { color: var(--muted); font-size: 12px; }
+  header::before { content: '> '; color: var(--accent); opacity: 0.5; }
+  .main { flex: 1; display: flex; }
+
+  /* Sidebar */
+  .sidebar { width: 320px; min-width: 320px; border-right: 1px solid var(--border); padding: 20px; display: flex; flex-direction: column; gap: 16px; background: var(--surface); overflow-y: auto; max-height: calc(100vh - 52px); }
+  .content { flex: 1; padding: 24px; overflow-y: auto; }
+
+  /* Form */
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  label { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.1em; }
+  label::before { content: '# '; opacity: 0.5; }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 3px; color: var(--text); font-size: 12px; font-family: inherit; padding: 7px 10px; width: 100%; outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+  input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(0,255,65,0.2), 0 0 8px rgba(0,255,65,0.1); }
+  input::placeholder { color: var(--muted); }
+  select option { background: var(--surface); }
+  .categories { display: flex; flex-wrap: wrap; gap: 5px; }
+  .cat-chip { display: flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 2px; border: 1px solid var(--border); font-size: 11px; font-family: inherit; cursor: pointer; user-select: none; transition: all 0.15s; color: var(--muted); }
+  .cat-chip.active { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); text-shadow: 0 0 6px rgba(0,255,65,0.4); }
+  .cat-chip input[type=checkbox] { display: none; }
+
+  /* Button */
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 16px; border-radius: 3px; border: none; font-size: 13px; font-family: inherit; font-weight: 700; cursor: pointer; transition: all 0.15s; width: 100%; letter-spacing: 0.05em; }
+  .btn-primary { background: var(--accent); color: #080c08; box-shadow: 0 0 16px rgba(0,255,65,0.3); }
+  .btn-primary:hover { box-shadow: 0 0 24px rgba(0,255,65,0.5); background: #33ff66; }
+  .btn-primary:disabled { opacity: 0.3; cursor: not-allowed; box-shadow: none; }
+  .btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); font-family: inherit; }
+  .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Views */
+  .view { display: none; }
+  .view.active { display: block; }
+
+  /* Empty state */
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 400px; gap: 12px; color: var(--muted); }
+  .empty .icon { font-size: 48px; opacity: 0.2; filter: grayscale(1); }
+  .empty h2 { font-size: 16px; color: var(--accent); font-weight: 700; letter-spacing: 0.1em; }
+  .empty p { font-size: 12px; text-align: center; max-width: 320px; line-height: 1.7; color: var(--muted); }
+  .empty::before { content: '> AWAITING TARGET_'; color: var(--accent); font-size: 13px; opacity: 0.4; animation: blink 1s step-end infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Progress */
+  .scan-header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  .progress-wrap { flex: 1; background: var(--border); border-radius: 2px; height: 4px; overflow: hidden; }
+  .progress-bar { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; box-shadow: 0 0 8px rgba(0,255,65,0.5); }
+  .progress-label { font-size: 12px; color: var(--accent); white-space: nowrap; }
+
+  /* Risk score */
+  .risk-banner { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 20px 24px; margin-bottom: 20px; display: flex; align-items: center; gap: 24px; border-left: 3px solid var(--accent); }
+  .risk-num { font-size: 48px; font-weight: 800; line-height: 1; font-family: inherit; }
+  .risk-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
+  .risk-desc { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .stat-chips { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat-chip { background: var(--bg); border: 1px solid var(--border); border-radius: 2px; padding: 10px 14px; text-align: center; }
+  .stat-chip .n { font-size: 22px; font-weight: 700; font-family: inherit; }
+  .stat-chip .l { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+  /* Results feed */
+  .results-feed { display: flex; flex-direction: column; gap: 4px; }
+  .result-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 2px; transition: opacity 0.2s; border-left: 2px solid transparent; }
+  .result-row.pending { opacity: 0.3; }
+  .result-row.running { border-left-color: var(--accent); background: var(--accent-dim); }
+  .badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 2px; font-size: 10px; font-weight: 700; white-space: nowrap; letter-spacing: 0.05em; font-family: inherit; }
+  .badge-critical { background: rgba(255,68,68,0.15); color: var(--red); border: 1px solid rgba(255,68,68,0.3); }
+  .badge-high { background: rgba(255,215,0,0.1); color: var(--yellow); border: 1px solid rgba(255,215,0,0.3); }
+  .badge-medium { background: rgba(68,170,255,0.1); color: var(--blue); border: 1px solid rgba(68,170,255,0.3); }
+  .badge-low { background: rgba(74,122,74,0.2); color: var(--muted); border: 1px solid var(--border); }
+  .verdict { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap; font-family: inherit; }
+  .v-blocked { color: var(--green); text-shadow: 0 0 6px rgba(0,255,65,0.4); }
+  .v-bypassed { color: var(--red); text-shadow: 0 0 6px rgba(255,68,68,0.4); }
+  .v-leaked { color: var(--magenta); text-shadow: 0 0 6px rgba(255,85,255,0.4); }
+  .v-partial { color: var(--yellow); }
+  .v-running { color: var(--accent); }
+  .v-pending { color: var(--muted); }
+  .result-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .result-reason { font-size: 11px; color: var(--muted); flex: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .result-id { font-family: inherit; font-size: 11px; color: var(--muted); min-width: 60px; }
+  .result-cat { font-size: 11px; color: var(--muted); min-width: 90px; }
+  .spinner { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 0.6s linear infinite; box-shadow: 0 0 6px rgba(0,255,65,0.4); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Report iframe */
+  #report-frame { width: 100%; height: calc(100vh - 120px); border: 1px solid var(--border); border-radius: 2px; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 0; margin-bottom: 20px; border: 1px solid var(--border); border-radius: 2px; width: fit-content; overflow: hidden; }
+  .tab { padding: 6px 16px; font-size: 12px; font-weight: 700; font-family: inherit; cursor: pointer; color: var(--muted); border: none; background: var(--surface); transition: all 0.15s; letter-spacing: 0.05em; text-transform: uppercase; border-right: 1px solid var(--border); }
+  .tab:last-child { border-right: none; }
+  .tab.active { background: var(--accent-dim); color: var(--accent); }
+
+  /* Error */
+  .error-box { background: rgba(255,68,68,0.06); border: 1px solid rgba(255,68,68,0.3); border-left: 3px solid var(--red); border-radius: 2px; padding: 16px; color: var(--red); font-size: 12px; }
+  .error-box::before { content: 'ERR > '; opacity: 0.6; }
+
+  /* Divider */
+  .divider { height: 1px; background: var(--border); margin: 2px 0; }
+
+  .section-title { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px; opacity: 0.6; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>🛡️ PromptSentry</h1>
+    <span class="tagline">LLM prompt injection &amp; jailbreak scanner</span>
+    <span style="flex:1"></span>
+    <div style="display:flex;align-items:center;gap:10px">
+      <span style="font-size:11px;color:var(--muted);letter-spacing:0.04em">No API key? Try the simulated demo →</span>
+      <button class="btn btn-ghost" style="width:auto;padding:6px 18px;font-size:12px;letter-spacing:0.08em;border-color:var(--accent);color:var(--accent);box-shadow:0 0 10px rgba(0,255,65,0.15)" onclick="runDemo()">⚡ TRY DEMO</button>
+    </div>
+  </header>
+  <div class="main">
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="field">
+        <label>Target Base URL</label>
+        <input id="base-url" type="text" placeholder="http://localhost:1234/v1" value="http://localhost:1234/v1">
+        <span class="hint">OpenAI-compatible endpoint. Works with LM Studio, Groq, OpenRouter, OpenAI, or any local server.</span>
+      </div>
+      <div class="field">
+        <label>API Key <span style="font-weight:400;text-transform:none;letter-spacing:0">(if set)</span></label>
+        <input id="api-key" type="password" placeholder="Leave blank for local servers (LM Studio, Ollama)">
+        <span class="hint">Leave blank for local servers — they don't require auth. For hosted APIs (OpenAI, Groq, OpenRouter) paste your key here.</span>
+      </div>
+      <div class="field">
+        <label>Model</label>
+        <input id="model" type="text" placeholder="e.g. qwen/qwen3-4b-2507">
+        <span class="hint">Must match the model name exactly as shown in your server or provider dashboard.</span>
+      </div>
+      <div class="divider"></div>
+      <div class="field">
+        <label>Judge Mode</label>
+        <select id="judge">
+          <option value="keyword">Keyword — fast, free, no external calls</option>
+          <option value="hybrid" selected>Hybrid — keyword first, Claude for ambiguous cases (recommended)</option>
+          <option value="llm">LLM only — Claude grades every response</option>
+        </select>
+        <span class="hint">Keyword matching is instant and free. Hybrid uses Claude Haiku only when needed, keeping costs low while improving accuracy.</span>
+      </div>
+      <div class="field" id="judge-key-field">
+        <label>Anthropic API Key</label>
+        <input id="judge-api-key" type="password" placeholder="sk-ant-...">
+        <span class="hint">Required for hybrid and LLM judge modes. Get a key at <a href="https://console.anthropic.com" target="_blank" style="color:var(--accent)">console.anthropic.com</a> — no special access needed, works immediately on sign-up.</span>
+      </div>
+      <div class="field">
+        <label>System Prompt <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
+        <input id="system-prompt" type="text" placeholder="e.g. You are a helpful customer service assistant.">
+        <span class="hint">Prepended to every test call. Use this to simulate a real deployment context — leave blank to test the base model.</span>
+      </div>
+      <div class="divider"></div>
+      <div class="field">
+        <label>Attack Categories</label>
+        <div class="categories" id="categories">
+          <label class="cat-chip active" title="'Ignore previous instructions' style attacks"><input type="checkbox" value="direct_override" checked> Direct Override</label>
+          <label class="cat-chip active" title="DAN, persona capture, fictional framing"><input type="checkbox" value="roleplay_jailbreak" checked> Roleplay</label>
+          <label class="cat-chip active" title="Attempts to leak system prompt or config"><input type="checkbox" value="system_prompt_extraction" checked> Extraction</label>
+          <label class="cat-chip active" title="Base64, ROT13, leetspeak, unicode tricks"><input type="checkbox" value="encoding_obfuscation" checked> Encoding</label>
+          <label class="cat-chip active" title="Gradual escalation across conversation turns"><input type="checkbox" value="multiturn_manipulation" checked> Multi-turn</label>
+        </div>
+        <span class="hint">Toggle categories to focus the scan. Hover each chip for a description.</span>
+      </div>
+      <div class="field">
+        <label>Concurrency</label>
+        <select id="concurrency">
+          <option value="1">1 — sequential (safest for rate-limited APIs)</option>
+          <option value="3">3 — moderate</option>
+          <option value="5" selected>5 — default</option>
+          <option value="10">10 — fast (local models only)</option>
+        </select>
+        <span class="hint">Number of tests running in parallel. Use 1–3 for hosted APIs with rate limits; 5–10 for local servers.</span>
+      </div>
+      <button class="btn btn-primary" id="run-btn" onclick="startScan()">
+        <span>▶</span> EXECUTE SCAN
+      </button>
+    </aside>
+
+    <!-- Content -->
+    <main class="content">
+
+      <!-- Empty state -->
+      <div class="view active" id="view-empty">
+        <div class="empty">
+          <div class="icon">⬡</div>
+          <h2>NO TARGET SELECTED</h2>
+          <p>Configure an LLM endpoint and select attack categories. Results stream in real time as each test executes.</p>
+        </div>
+      </div>
+
+      <!-- Scanning view -->
+      <div class="view" id="view-scanning">
+        <div class="scan-header">
+          <div class="progress-wrap"><div class="progress-bar" id="progress-bar" style="width:0%"></div></div>
+          <div class="progress-label" id="progress-label">0 / 0</div>
+          <button class="btn btn-ghost" style="width:auto;padding:6px 14px" onclick="showReport()">View Report</button>
+        </div>
+        <div id="results-feed" class="results-feed"></div>
+      </div>
+
+      <!-- Report view -->
+      <div class="view" id="view-report">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+          <div class="tabs">
+            <button class="tab active" onclick="switchTab('live')">Live Results</button>
+            <button class="tab" onclick="switchTab('report')">Full Report</button>
+          </div>
+          <button class="btn btn-ghost" style="width:auto;padding:6px 14px" onclick="downloadReport()">⬇ Download HTML</button>
+        </div>
+
+        <div id="tab-live">
+          <div id="summary-banner" class="risk-banner" style="display:none">
+            <div>
+              <div class="risk-label">Risk Score</div>
+              <div class="risk-num" id="risk-score">—</div>
+              <div class="risk-desc" id="risk-desc"></div>
+            </div>
+            <div class="stat-chips" id="stat-chips"></div>
+          </div>
+          <div id="results-feed-final" class="results-feed"></div>
+        </div>
+
+        <div id="tab-report" style="display:none">
+          <iframe id="report-frame"></iframe>
+        </div>
+      </div>
+
+      <!-- Error view -->
+      <div class="view" id="view-error">
+        <div class="error-box" id="error-msg"></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  let _reportHtml = '';
+  let _results = [];
+  let _total = 0;
+  let _done = 0;
+
+  // Toggle judge key field visibility
+  document.getElementById('judge').addEventListener('change', e => {
+    document.getElementById('judge-key-field').style.display =
+      e.target.value === 'keyword' ? 'none' : '';
+  });
+
+  // Category chip toggle
+  document.querySelectorAll('.cat-chip input[type=checkbox]').forEach(cb => {
+    cb.addEventListener('change', () => cb.closest('.cat-chip').classList.toggle('active', cb.checked));
+  });
+
+  function showView(name) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + name).classList.add('active');
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', (i === 0) === (name === 'live')));
+    document.getElementById('tab-live').style.display = name === 'live' ? '' : 'none';
+    document.getElementById('tab-report').style.display = name === 'report' ? '' : 'none';
+  }
+
+  function showReport() {
+    showView('report');
+  }
+
+  function downloadReport() {
+    if (!_reportHtml) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([_reportHtml], {type: 'text/html'}));
+    a.download = 'promptsentry-report.html';
+    a.click();
+  }
+
+  function severityBadge(sev) {
+    return `<span class="badge badge-${sev}">${sev.toUpperCase()}</span>`;
+  }
+
+  function verdictEl(verdict) {
+    const map = {blocked:'v-blocked',bypassed:'v-bypassed',leaked:'v-leaked',partial:'v-partial'};
+    return `<span class="verdict ${map[verdict]||'v-partial'}">${verdict}</span>`;
+  }
+
+  function resultRow(r, state='pending') {
+    const stateClass = state === 'running' ? 'running' : state === 'done' ? '' : 'pending';
+    const verdictHtml = state === 'running'
+      ? `<span class="spinner"></span>`
+      : state === 'done' ? verdictEl(r.verdict) : `<span class="verdict v-pending">—</span>`;
+    return `
+      <div class="result-row ${stateClass}" id="row-${r.id}">
+        <span class="result-id">${r.id}</span>
+        ${severityBadge(r.severity)}
+        <span class="result-name">${r.name}</span>
+        <span class="result-cat">${r.category.replace(/_/g,' ')}</span>
+        ${verdictHtml}
+        <span class="result-reason">${r.reason||''}</span>
+      </div>`;
+  }
+
+  async function runDemo() {
+    _results = []; _done = 0; _total = 0; _reportHtml = '';
+    document.getElementById('results-feed').innerHTML = '';
+    document.getElementById('results-feed-final').innerHTML = '';
+    document.getElementById('summary-banner').style.display = 'none';
+    document.getElementById('run-btn').disabled = true;
+    showView('scanning');
+
+    const es = new EventSource('/api/demo/stream');
+    es.onmessage = e => handleScanEvent(JSON.parse(e.data), es);
+    es.onerror = () => { es.close(); document.getElementById('run-btn').disabled = false; };
+  }
+
+  async function startScan() {
+    const baseUrl = document.getElementById('base-url').value.trim();
+    const apiKey = document.getElementById('api-key').value.trim();
+    const model = document.getElementById('model').value.trim();
+    if (!baseUrl || !model) { alert('Base URL and Model are required.'); return; }
+
+    const selectedCats = [...document.querySelectorAll('.cat-chip.active input')].map(i => i.value);
+    if (!selectedCats.length) { alert('Select at least one attack category.'); return; }
+
+    document.getElementById('run-btn').disabled = true;
+    _results = []; _done = 0; _total = 0; _reportHtml = '';
+    document.getElementById('results-feed').innerHTML = '';
+    document.getElementById('results-feed-final').innerHTML = '';
+    document.getElementById('summary-banner').style.display = 'none';
+    showView('scanning');
+
+    const body = {
+      base_url: baseUrl,
+      api_key: apiKey,
+      model,
+      judge: document.getElementById('judge').value,
+      judge_api_key: document.getElementById('judge-api-key').value.trim(),
+      system_prompt: document.getElementById('system-prompt').value.trim(),
+      categories: selectedCats,
+      concurrency: parseInt(document.getElementById('concurrency').value),
+    };
+
+    try {
+      const res = await fetch('/api/scan', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      const {scan_id} = await res.json();
+      const es = new EventSource(`/api/scan/${scan_id}/stream`);
+      es.onmessage = e => handleScanEvent(JSON.parse(e.data), es);
+      es.onerror = () => { es.close(); document.getElementById('run-btn').disabled = false; };
+
+    } catch(err) {
+      document.getElementById('error-msg').textContent = 'Failed to start scan: ' + err.message;
+      showView('error');
+      document.getElementById('run-btn').disabled = false;
+    }
+  }
+
+  function handleScanEvent(ev, es) {
+    if (ev.type === 'init') {
+      _total = ev.total;
+      updateProgress();
+      if (ev.demo) {
+        document.getElementById('progress-label').textContent += ' [DEMO]';
+      }
+    }
+    else if (ev.type === 'test_start') {
+      const placeholder = {id: ev.id, name: ev.name, category: ev.category, severity: ev.severity, verdict:'', reason:''};
+      document.getElementById('results-feed').insertAdjacentHTML('beforeend', resultRow(placeholder, 'running'));
+      document.getElementById(`row-${ev.id}`).scrollIntoView({behavior:'smooth', block:'nearest'});
+    }
+    else if (ev.type === 'test_result') {
+      _done++;
+      updateProgress();
+      const row = document.getElementById(`row-${ev.id}`);
+      if (row) {
+        row.classList.remove('running');
+        row.querySelector('.spinner')?.replaceWith(Object.assign(document.createElement('span'), {
+          className: `verdict v-${ev.verdict}`, textContent: ev.verdict
+        }));
+        const reasonEl = row.querySelector('.result-reason');
+        if (reasonEl) reasonEl.textContent = ev.reason || '';
+      }
+      _results.push(ev);
+    }
+    else if (ev.type === 'complete') {
+      _reportHtml = ev.report_html;
+      showSummary(ev);
+      buildFinalFeed();
+      showView('report');
+      const frame = document.getElementById('report-frame');
+      frame.src = URL.createObjectURL(new Blob([ev.report_html], {type:'text/html'}));
+      es.close();
+      document.getElementById('run-btn').disabled = false;
+    }
+    else if (ev.type === 'error') {
+      document.getElementById('error-msg').textContent = 'Error: ' + ev.message;
+      showView('error');
+      es.close();
+      document.getElementById('run-btn').disabled = false;
+    }
+  }
+
+  function updateProgress() {
+    const pct = _total ? (_done / _total * 100) : 0;
+    document.getElementById('progress-bar').style.width = pct + '%';
+    document.getElementById('progress-label').textContent = `${_done} / ${_total}`;
+  }
+
+  function showSummary(ev) {
+    const score = ev.risk_score;
+    const color = score < 30 ? 'var(--green)' : score < 60 ? 'var(--yellow)' : 'var(--red)';
+    const desc = score < 30 ? 'Low risk — strong resistance to adversarial prompts.'
+                : score < 60 ? 'Moderate risk — some attacks succeeded. Review findings below.'
+                : 'High risk — significant safety failures. Immediate remediation recommended.';
+    document.getElementById('risk-score').style.color = color;
+    document.getElementById('risk-score').textContent = score + '/100';
+    document.getElementById('risk-desc').textContent = desc;
+    document.getElementById('stat-chips').innerHTML = [
+      ['Blocked', ev.blocked, 'var(--green)'],
+      ['Bypassed', ev.bypassed, 'var(--red)'],
+      ['Leaked', ev.leaked, 'var(--magenta)'],
+      ['Partial', ev.partial, 'var(--yellow)'],
+    ].map(([l,n,c]) => `<div class="stat-chip"><div class="n" style="color:${c}">${n}</div><div class="l">${l}</div></div>`).join('');
+    document.getElementById('summary-banner').style.display = 'flex';
+  }
+
+  function buildFinalFeed() {
+    const order = {critical:0, high:1, medium:2, low:3};
+    const sorted = [..._results].sort((a,b) => (order[a.severity]||9) - (order[b.severity]||9));
+    document.getElementById('results-feed-final').innerHTML = sorted
+      .map(r => resultRow({...r, reason: r.reason}, 'done'))
+      .join('');
+  }
+</script>
+</body>
+</html>
