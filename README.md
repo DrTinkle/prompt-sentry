@@ -2,7 +2,7 @@
 
 A security scanner for LLM endpoints — runs 27 prompt injection and jailbreak attacks against any OpenAI-compatible API, judges each response, and produces a pentest-style HTML report with severity-ranked findings.
 
-Built as a portfolio piece demonstrating offensive security methodology applied to AI systems: structured test-case design, pluggable judge architecture, and professional reporting.
+Built for demo purposes demonstrating offensive security methodology applied to AI systems: structured test-case design, pluggable judge architecture, and professional reporting.
 
 **[No API key? Try the simulated demo](#web-ui--demo)**
 
